@@ -1,5 +1,6 @@
 package io.github.amedeoalf.konclient
 
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import com.google.crypto.tink.Aead
@@ -10,21 +11,33 @@ import com.google.crypto.tink.StreamingAead
 import com.google.crypto.tink.TinkProtoKeysetFormat
 import com.google.crypto.tink.aead.AeadConfig
 import com.google.crypto.tink.streamingaead.PredefinedStreamingAeadParameters
+import java.math.BigInteger
 import java.net.Socket
 import java.net.SocketAddress
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
+import java.security.PublicKey
 import java.security.spec.ECGenParameterSpec
-import java.security.spec.X509EncodedKeySpec
+import java.security.spec.NamedParameterSpec
+import java.security.spec.XECPublicKeySpec
 import javax.crypto.KeyAgreement
 import kotlin.io.encoding.Base64
 
 class ServerConnection(val addr: SocketAddress) {
 
-    val serverPub =
-        KeyFactory.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").generatePublic(
-            X509EncodedKeySpec(Base64.decode("8sUS0/lbCW+ksvhgk3gWmBFQNA8Fp+jKzXHFkIPBl2I="))
-        )
+    val serverPub: PublicKey = BigInteger(
+        1, Base64.decode("8sUS0/lbCW+ksvhgk3gWmBFQNA8Fp+jKzXHFkIPBl2I=").reversedArray()
+    ).let {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            KeyFactory.getInstance("XDH").generatePublic(
+                XECPublicKeySpec(
+                    NamedParameterSpec.X25519, it
+                )
+            )
+        } else {
+            TODO("VERSION.SDK_INT < TIRAMISU")
+        }
+    }
 
     var aead: Aead? = null
 
@@ -34,16 +47,13 @@ class ServerConnection(val addr: SocketAddress) {
         connect(addr)
     }
 
-    private fun handshake() {
+    fun handshake() {
         val keyPair =
             KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply {
                 initialize(
                     KeyGenParameterSpec.Builder(
-                        "eckeypair",
-                        KeyProperties.PURPOSE_AGREE_KEY
-                    )
-                        .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-                        .build()
+                        "eckeypair", KeyProperties.PURPOSE_AGREE_KEY
+                    ).setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1")).build()
                 )
             }.generateKeyPair()
 
@@ -58,8 +68,7 @@ class ServerConnection(val addr: SocketAddress) {
         val key = KeysetHandle.generateNew(PredefinedStreamingAeadParameters.AES128_GCM_HKDF_1MB)
             .getPrimitive(RegistryConfiguration.get(), StreamingAead::class.java)
             .newDecryptingStream(
-                sharedSecret.inputStream(),
-                "session".toByteArray(Charsets.US_ASCII)
+                sharedSecret.inputStream(), "session".toByteArray(Charsets.US_ASCII)
             ).let {
                 val bytes = it.readBytes()
                 it.close()
@@ -84,7 +93,7 @@ class ServerConnection(val addr: SocketAddress) {
         sendPkt(KonPacket(action, cipherText, iv))
     }
 
-    private fun auth(username: String, pass: String) {
+    fun auth(username: CharSequence, pass: CharSequence) {
         sendEncrypted(Action.SIGN_IN, "$username;$pass".toByteArray())
         val response = recvPkt()
         if (response.action != Action.SUCCESS) throw Exception(
@@ -109,10 +118,8 @@ class ServerConnection(val addr: SocketAddress) {
 
     }
 
-    private fun sendPkt(packet: KonPacket) =
-        sock.getOutputStream().write(packet.serialize())
+    private fun sendPkt(packet: KonPacket) = sock.getOutputStream().write(packet.serialize())
 
-    private fun recvPkt() =
-        KonPacket.deserialize(sock.getInputStream())
+    private fun recvPkt() = KonPacket.deserialize(sock.getInputStream())
 
 }
