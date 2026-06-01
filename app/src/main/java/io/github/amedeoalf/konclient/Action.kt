@@ -1,5 +1,7 @@
 package io.github.amedeoalf.konclient
 
+import kotlin.enums.enumEntries
+
 enum class Action(val code: Byte) {
     SUCCESS(0),
     ERROR(1),
@@ -23,5 +25,13 @@ enum class Action(val code: Byte) {
     SEND_MESSAGE(19),
     CLEAR_CHAT(20),
     DELETE_USER(21),
-    RESET_KEY(22),
+    RESET_KEY(22);
+
+    companion object {
+        fun fromByte(byte: Byte): Action? =
+            enumEntries<Action>().binarySearch { it.code - byte }.let {
+                if (it == -1) null
+                else enumEntries<Action>()[it]
+            }
+    }
 }
